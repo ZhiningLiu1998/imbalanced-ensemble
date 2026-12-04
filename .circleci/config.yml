@@ -7,7 +7,6 @@ jobs:
   test39: &test-template
     docker:
       - image: cimg/python:3.9
-    # parallelism: 10
     steps:
       - checkout
       - run:
@@ -15,7 +14,6 @@ jobs:
           command: |
             pip install -r requirements.txt
             pip install pytest pytest-cov
-            pip install pytest-circleci-parallelized
       - run:
           name: Run tests with coverage
           command: |
