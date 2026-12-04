@@ -757,7 +757,9 @@ class ImbalancedEnsembleVisualizer:
             )
 
         # Plot performances on each ax
-        vis_df_grp = vis_perf_dataframe.groupby(by=split_by + ["metric"])
+        vis_df_grp = vis_perf_dataframe.groupby(
+            by=split_by + ["metric"] if split_by else "metric"
+        )
         for (key, _), ax in zip(vis_df_grp.groups.items(), axes.flatten()):
             metric_name = key if len(split_by) == 0 else key[-1]
             # Use seaborn.lineplot for visualization
