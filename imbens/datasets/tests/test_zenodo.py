@@ -7,10 +7,15 @@ Skipped if datasets is not already downloaded to data_home.
 #          Christos Aridas
 # License: MIT
 
+from io import BytesIO
+import tarfile
+
+import numpy as np
 import pytest
 from sklearn.utils._testing import SkipTest
 
 from imbens.datasets import fetch_zenodo_datasets
+from imbens.datasets import _zenodo
 
 DATASET_SHAPE = {
     "ecoli": (336, 7),
@@ -98,3 +103,82 @@ def test_fetch_filter():
 def test_fetch_error(filter_data, err_msg):
     with pytest.raises(ValueError, match=err_msg):
         fetch_zenodo_datasets(filter_data=filter_data)
+
+
+def _dataset_archive(extra_member=None, prefix=""):
+    data = BytesIO()
+    np.savez(data, data=np.arange(8).reshape(4, 2), label=np.array([0, 0, 0, 1]))
+    archive = BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        for name in ("x1data.npz", "x2data.npz"):
+            member = tarfile.TarInfo(prefix + name)
+            member.size = len(data.getvalue())
+            tar.addfile(member, BytesIO(data.getvalue()))
+        readme = tarfile.TarInfo(prefix + "README.rst")
+        readme.size = len(b"Dataset sources and descriptions")
+        tar.addfile(readme, BytesIO(b"Dataset sources and descriptions"))
+        if extra_member is not None:
+            tar.addfile(extra_member)
+    return archive.getvalue()
+
+
+@pytest.mark.parametrize("prefix", ["", "./"])
+def test_fetch_archive_and_cache(tmp_path, monkeypatch, prefix):
+    archive = _dataset_archive(prefix=prefix)
+    calls = []
+
+    def download(url):
+        calls.append(url)
+        return BytesIO(archive)
+
+    monkeypatch.setattr(_zenodo, "urlopen", download)
+    datasets = fetch_zenodo_datasets(
+        data_home=tmp_path, filter_data=("ecoli", "optical_digits")
+    )
+    np.testing.assert_array_equal(datasets["ecoli"].data, np.arange(8).reshape(4, 2))
+    np.testing.assert_array_equal(datasets["ecoli"].target, [0, 0, 0, 1])
+    assert (tmp_path / "zenodo" / "README.rst").read_text() == (
+        "Dataset sources and descriptions"
+    )
+    fetch_zenodo_datasets(data_home=tmp_path, filter_data=("ecoli",))
+    assert calls == [_zenodo.URL]
+
+
+@pytest.mark.parametrize(
+    "kind", ["parent", "absolute", "symlink", "hardlink", "device", "unexpected"]
+)
+def test_reject_unsafe_archive(tmp_path, monkeypatch, kind):
+    outside = tmp_path / "escaped.npz"
+    names = {
+        "parent": "../escaped.npz",
+        "absolute": str(outside),
+        "symlink": "x3data.npz",
+        "hardlink": "x3data.npz",
+        "device": "x3data.npz",
+        "unexpected": "startup.py",
+    }
+    member = tarfile.TarInfo(names[kind])
+    if kind in ("symlink", "hardlink"):
+        member.type = tarfile.SYMTYPE if kind == "symlink" else tarfile.LNKTYPE
+        member.linkname = "../escaped.npz"
+    elif kind == "device":
+        member.type = tarfile.CHRTYPE
+    archive = _dataset_archive(extra_member=member)
+    monkeypatch.setattr(_zenodo, "urlopen", lambda url: BytesIO(archive))
+    with pytest.raises(ValueError, match="Unsafe member"):
+        fetch_zenodo_datasets(data_home=tmp_path, filter_data=("ecoli",))
+    assert not outside.exists()
+    assert not (tmp_path / "zenodo" / "x1data.npz").exists()
+
+
+def test_reject_symlink_cache_destination(tmp_path, monkeypatch):
+    outside = tmp_path / "outside.npz"
+    outside.write_bytes(b"preserve existing content")
+    directory = tmp_path / "zenodo"
+    directory.mkdir()
+    (directory / "x1data.npz").symlink_to(outside)
+    archive = _dataset_archive()
+    monkeypatch.setattr(_zenodo, "urlopen", lambda url: BytesIO(archive))
+    with pytest.raises(ValueError, match="symbolic link"):
+        fetch_zenodo_datasets(data_home=tmp_path, filter_data=("optical_digits",))
+    assert outside.read_bytes() == b"preserve existing content"

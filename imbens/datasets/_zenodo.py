@@ -50,7 +50,9 @@ import tarfile
 from collections import OrderedDict
 from io import BytesIO
 from os import makedirs
-from os.path import isfile, join
+from os.path import isfile, islink, join
+from pathlib import PurePosixPath
+from shutil import copyfileobj
 from urllib.request import urlopen
 
 import numpy as np
@@ -268,9 +270,10 @@ def fetch_zenodo_datasets(
             makedirs(zenodo_dir, exist_ok=True)
             if verbose:
                 print("Downloading %s" % URL)
-            f = BytesIO(urlopen(URL).read())
-            tar = tarfile.open(fileobj=f)
-            tar.extractall(path=zenodo_dir)
+            with urlopen(URL) as response:
+                f = BytesIO(response.read())
+            with tarfile.open(fileobj=f) as tar:
+                _extract_zenodo_datasets(tar, zenodo_dir)
         elif not download_if_missing and not available:
             raise IOError("Data not found and `download_if_missing` is False")
 
@@ -287,3 +290,27 @@ def fetch_zenodo_datasets(
         datasets[it] = Bunch(data=X, target=y, DESCR=it)
 
     return datasets
+
+
+def _extract_zenodo_datasets(tar, directory):
+    """Copy only the known dataset files, without applying archive metadata."""
+    allowed = {
+        PRE_FILENAME + str(dataset_id) + POST_FILENAME
+        for dataset_id in MAP_ID_NAME
+    }
+    allowed.add("README.rst")
+    files = []
+    for member in tar.getmembers():
+        path = PurePosixPath(member.name)
+        if member.isdir() and path == PurePosixPath("."):
+            continue
+        if not member.isfile() or len(path.parts) != 1 or path.name not in allowed:
+            raise ValueError(f"Unsafe member in Zenodo dataset archive: {member.name!r}")
+        destination = join(directory, path.name)
+        if islink(destination):
+            raise ValueError(f"Dataset cache file is a symbolic link: {destination!r}")
+        files.append((member, destination))
+
+    for member, destination in files:
+        with tar.extractfile(member) as source, open(destination, "wb") as target:
+            copyfileobj(source, target)

@@ -9,6 +9,7 @@ import sklearn
 from scipy import sparse
 from sklearn.datasets import load_iris
 from sklearn.dummy import DummyClassifier
+from sklearn.exceptions import NotFittedError
 from sklearn.model_selection import ParameterGrid, train_test_split
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
@@ -204,3 +205,80 @@ def test_fit_target_label_target_samples_error(n_target_samples):
             target_label=0,
             n_target_samples=n_target_samples,
         )
+
+
+@pytest.mark.parametrize("batch_size", [1, 7, np.int64(32), 1000])
+@pytest.mark.parametrize("soft_resample_flag", [False, True])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_prediction_batches_preserve_training(batch_size, soft_resample_flag, weighted):
+    params = dict(
+        n_estimators=5, random_state=42, n_jobs=1,
+        soft_resample_flag=soft_resample_flag,
+    )
+    weights = np.linspace(1, 2, len(y_train)) if weighted else None
+    full = SelfPacedEnsembleClassifier(**params).fit(
+        X_train, y_train, sample_weight=None if weights is None else weights.copy()
+    )
+    batched = SelfPacedEnsembleClassifier(
+        prediction_batch_size=batch_size, **params
+    ).fit(
+        X_train, y_train, sample_weight=None if weights is None else weights.copy()
+    )
+    for expected, actual in zip(full.samplers_, batched.samplers_):
+        np.testing.assert_array_equal(expected.sample_indices_, actual.sample_indices_)
+    np.testing.assert_array_equal(full.y_pred_proba_latest, batched.y_pred_proba_latest)
+    np.testing.assert_array_equal(full.predict_proba(X_test), batched.predict_proba(X_test))
+    np.testing.assert_array_equal(full.predict(X_test), batched.predict(X_test))
+
+
+@pytest.mark.parametrize("matrix_type", [sparse.csr_matrix, sparse.csc_matrix])
+def test_prediction_batches_accept_sparse(matrix_type):
+    params = dict(n_estimators=3, random_state=42, n_jobs=1)
+    expected = SelfPacedEnsembleClassifier(**params).fit(X_train, y_train)
+    actual = SelfPacedEnsembleClassifier(prediction_batch_size=7, **params).fit(
+        matrix_type(X_train), y_train
+    )
+    np.testing.assert_array_equal(
+        expected.predict_proba(X_test), actual.predict_proba(matrix_type(X_test))
+    )
+
+
+def test_memmap_predictions_are_bounded(tmp_path, monkeypatch):
+    disk = np.memmap(
+        tmp_path / "features.bin", dtype=X_train.dtype, mode="w+", shape=X_train.shape
+    )
+    disk[:] = X_train
+    calls = []
+    original = DecisionTreeClassifier.predict_proba
+
+    def record(estimator, features, **kwargs):
+        calls.append((features.shape[0], np.shares_memory(features, disk)))
+        return original(estimator, features, **kwargs)
+
+    monkeypatch.setattr(DecisionTreeClassifier, "predict_proba", record)
+    model = SelfPacedEnsembleClassifier(
+        n_estimators=3, prediction_batch_size=8, random_state=42, n_jobs=1
+    ).fit(disk, y_train)
+    assert calls
+    assert all(rows <= 8 and shares_disk for rows, shares_disk in calls)
+    calls.clear()
+    model.predict_proba(disk)
+    assert calls
+    assert all(rows <= 8 for rows, _ in calls)
+
+
+@pytest.mark.parametrize("batch_size", [0, -1, 1.5, True, "8"])
+def test_invalid_prediction_batch_size(batch_size):
+    with pytest.raises(ValueError, match="prediction_batch_size.*positive integer"):
+        SelfPacedEnsembleClassifier(prediction_batch_size=batch_size).fit(
+            X_train, y_train
+        )
+
+
+def test_prediction_batch_validation():
+    model = SelfPacedEnsembleClassifier(prediction_batch_size=8, n_estimators=3)
+    with pytest.raises(NotFittedError):
+        model.predict_proba(X_test)
+    model.fit(X_train, y_train)
+    with pytest.raises(ValueError, match="Number of features"):
+        model.predict_proba(X_test[:, :-1])

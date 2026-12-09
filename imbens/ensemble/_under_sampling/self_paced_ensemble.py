@@ -47,9 +47,11 @@ else:  # pragma: no cover
     )
 
 from collections import Counter
+from numbers import Integral
 
 import numpy as np
 from sklearn.utils import check_random_state
+from sklearn.utils.validation import check_array, check_is_fitted
 
 # Properties
 _method_name = 'SelfPacedEnsembleClassifier'
@@ -121,6 +123,14 @@ class SelfPacedEnsembleClassifier(BaseImbalancedEnsemble):
     verbose : int, default=0
         Controls the verbosity when predicting.
 
+    prediction_batch_size : int or None, default=None
+        Maximum number of rows passed to a base estimator during training
+        probability updates and ensemble prediction. If ``None``, predict on
+        all rows at once. A positive value bounds temporary feature copies
+        when using a disk-backed array such as ``numpy.memmap``. Labels,
+        sampling indices, class probabilities, and each resampled training
+        subset still need to fit in memory; this is not incremental training.
+
     Attributes
     ----------
     estimator : estimator
@@ -181,6 +191,7 @@ class SelfPacedEnsembleClassifier(BaseImbalancedEnsemble):
         n_jobs=None,
         random_state=None,
         verbose=0,
+        prediction_batch_size=None,
     ):
 
         super(SelfPacedEnsembleClassifier, self).__init__(
@@ -201,6 +212,7 @@ class SelfPacedEnsembleClassifier(BaseImbalancedEnsemble):
         self.k_bins = k_bins
         self.soft_resample_flag = soft_resample_flag
         self.replacement = replacement
+        self.prediction_batch_size = prediction_batch_size
 
     @_deprecate_positional_args
     @FuncSubstitution(
@@ -259,6 +271,8 @@ class SelfPacedEnsembleClassifier(BaseImbalancedEnsemble):
         eval_metrics: dict = None,
         train_verbose: bool or int or dict = False,
     ):
+
+        self._validate_prediction_batch_size()
 
         # X, y, sample_weight, base_estimators_ (default=DecisionTreeClassifier),
         # n_estimators, sample_weight are already validated in super.fit()
@@ -376,6 +390,45 @@ class SelfPacedEnsembleClassifier(BaseImbalancedEnsemble):
 
         return self
 
+    def _validate_prediction_batch_size(self):
+        size = self.prediction_batch_size
+        if size is not None and (
+            isinstance(size, bool) or not isinstance(size, Integral) or size <= 0
+        ):
+            raise ValueError(
+                "'prediction_batch_size' must be a positive integer or None, "
+                f"got {size!r}."
+            )
+
+    def predict_proba(self, X):
+        """Predict class probabilities, optionally in batches.
+
+        Parameters
+        ----------
+        X : {array-like, sparse matrix} of shape (n_samples, n_features)
+            Input samples. Sparse matrices must be supported by the base
+            estimator.
+
+        Returns
+        -------
+        p : ndarray of shape (n_samples, n_classes)
+            Mean class probabilities of the fitted base estimators, in the
+            order of ``classes_``.
+        """
+        self._validate_prediction_batch_size()
+        if self.prediction_batch_size is None:
+            return super().predict_proba(X)
+
+        check_is_fitted(self)
+        X = check_array(
+            X, accept_sparse=["csr", "csc"], dtype=None, ensure_all_finite=False
+        )
+        probabilities = np.empty((X.shape[0], self.n_classes_), dtype=np.float64)
+        for start in range(0, X.shape[0], self.prediction_batch_size):
+            stop = start + self.prediction_batch_size
+            probabilities[start:stop] = super().predict_proba(X[start:stop])
+        return probabilities
+
     def _update_cached_prediction_probabilities(self, i_iter, X):
         """Private function that maintains a latest prediction probabilities of the training
         data during ensemble training. Must be called in each iteration before fit the
@@ -386,11 +439,14 @@ class SelfPacedEnsembleClassifier(BaseImbalancedEnsemble):
                 (self._n_samples, self.n_classes_), dtype=np.float64
             )
         else:
-            y_pred_proba_latest = self.y_pred_proba_latest
-            y_pred_proba_new = self.estimators_[-1].predict_proba(X)
-            self.y_pred_proba_latest = (
-                y_pred_proba_latest * i_iter + y_pred_proba_new
-            ) / (i_iter + 1)
+            batch_size = self.prediction_batch_size or self._n_samples
+            for start in range(0, self._n_samples, batch_size):
+                stop = start + batch_size
+                new_probabilities = self.estimators_[-1].predict_proba(X[start:stop])
+                cached = self.y_pred_proba_latest[start:stop]
+                cached *= i_iter
+                cached += new_probabilities
+                cached /= i_iter + 1
         return
 
 
