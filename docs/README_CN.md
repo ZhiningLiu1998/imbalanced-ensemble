@@ -137,15 +137,17 @@ $ cd imbalanced-ensemble
 $ pip install .
 ```
 imbalanced-ensemble 具有以下依赖项:
-- [Python](https://www.python.org/) (>=3.6)
+- [Python](https://www.python.org/) (>=3.9)
 - [numpy](https://numpy.org/) (>=1.16.0)
-- [pandas](https://pandas.pydata.org/) (>=1.1.3)
-- [scipy](https://www.scipy.org/) (>=0.19.1)
+- [pandas](https://pandas.pydata.org/) (>=2.1.1)
+- [scipy](https://www.scipy.org/) (>=1.9.1)
 - [joblib](https://pypi.org/project/joblib/) (>=0.11)
-- [scikit-learn](https://scikit-learn.org/stable/) (>=0.24)
+- [scikit-learn](https://scikit-learn.org/stable/) (==1.6.0)
 - [matplotlib](https://matplotlib.org/) (>=3.3.2)
-- [seaborn](https://seaborn.pydata.org/) (>=0.11.0)
+- [seaborn](https://seaborn.pydata.org/) (>=0.13.2)
 - [tqdm](https://tqdm.github.io/) (>=4.50.2)
+- [openml](https://www.openml.org/) (>=0.14.0)
+- [platformdirs](https://pypi.org/project/platformdirs/) (>=3.0.0)
 
 ## 已实现的方法
 

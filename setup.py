@@ -99,6 +99,7 @@ setup(
     long_description_content_type="text/markdown",
     zip_safe=False,  # the package can run out of an .egg file
     classifiers=CLASSIFIERS,
+    python_requires=">=3.9",
     packages=find_packages(),
     install_requires=INSTALL_REQUIRES,
     extras_require=EXTRAS_REQUIRE,
