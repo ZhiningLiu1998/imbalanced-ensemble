@@ -231,19 +231,29 @@ def sensitivity_specificity_support(
         if len(y_true):
             true_sum = np.bincount(y_true, weights=sample_weight, minlength=len(labels))
 
-        # Compute the true negative
-        tn_sum = y_true.size - (pred_sum + true_sum - tp_sum)
+        # Include the weight of all classes before selecting labels.
+        total = true_sum.sum()
+        fp_sum = pred_sum - tp_sum
+        tn_sum = total - true_sum - fp_sum
+        if sample_weight is not None and total > 0:
+            # Recount near-zero differences directly to avoid cancellation.
+            weights = np.asarray(sample_weight, dtype=float)
+            near_zero_tn = np.isclose(true_sum + fp_sum, total, atol=0)
+            for label in np.flatnonzero(near_zero_tn):
+                negative = y_true != label
+                tn_sum[label] = weights[negative & (y_pred != label)].sum()
+                fp_sum[label] = weights[negative & (y_pred == label)].sum()
 
         # Retain only selected labels
         indices = np.searchsorted(sorted_labels, labels[:n_labels])
         tp_sum = tp_sum[indices]
         true_sum = true_sum[indices]
-        pred_sum = pred_sum[indices]
+        fp_sum = fp_sum[indices]
         tn_sum = tn_sum[indices]
 
     if average == "micro":
         tp_sum = np.array([tp_sum.sum()])
-        pred_sum = np.array([pred_sum.sum()])
+        fp_sum = np.array([fp_sum.sum()])
         true_sum = np.array([true_sum.sum()])
         tn_sum = np.array([tn_sum.sum()])
 
@@ -256,7 +266,7 @@ def sensitivity_specificity_support(
         # here.
         specificity = _prf_divide(
             tn_sum,
-            tn_sum + pred_sum - tp_sum,
+            tn_sum + fp_sum,
             "specificity",
             "predicted",
             average,

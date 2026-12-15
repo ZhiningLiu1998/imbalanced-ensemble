@@ -111,6 +111,33 @@ def test_sensitivity_specificity_score_binary():
         assert spe == pytest.approx(0.88, rel=R_TOL)
 
 
+@pytest.mark.parametrize("scale", [0.5, 1, 2])
+def test_specificity_sample_weight(scale):
+    # One true negative and two false positives by weight, at any scale.
+    score = specificity_score(
+        [0, 0, 1], [0, 1, 1], sample_weight=[scale, 2 * scale, 2 * scale]
+    )
+    assert score == pytest.approx(1 / 3)
+
+
+def test_specificity_with_dominant_positive_weight():
+    # A true positive contributes to neither count in TN / (TN + FP).
+    score = specificity_score([0, 0, 1], [0, 1, 1], sample_weight=[1, 2, 1e20])
+    assert score == pytest.approx(1 / 3)
+
+
+def test_geometric_mean_no_true_negatives():
+    # Fractional weights must not produce a negative specificity and a NaN.
+    score = geometric_mean_score(
+        [0, 2, 1],
+        [1, 1, 1],
+        labels=[1],
+        average="macro",
+        sample_weight=[0.1, 0.2, 0.4],
+    )
+    assert score == 0
+
+
 @pytest.mark.filterwarnings("ignore:Specificity is ill-defined")
 @pytest.mark.parametrize(
     "y_pred, expected_sensitivity, expected_specificity",
@@ -257,7 +284,8 @@ def test_geometric_mean_average(y_true, y_pred, average, expected_gmean):
             [0, 1, 1, 0, 0, 1],
             [1, 2, 1, 1, 2, 1],
             "weighted",
-            0.333,
+            # Weighted sensitivity is 2/3 and weighted specificity is 5/9.
+            np.sqrt(10 / 27),
         ),
     ],
 )
