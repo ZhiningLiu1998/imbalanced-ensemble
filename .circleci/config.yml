@@ -1,8 +1,5 @@
 version: 2.1
 
-orbs:
-  codecov: codecov/codecov@3.2.4
-
 jobs:
   test39: &test-template
     docker:
@@ -13,13 +10,11 @@ jobs:
           name: Install dependencies
           command: |
             pip install -r requirements.txt
-            pip install pytest pytest-cov
+            pip install pytest
       - run:
-          name: Run tests with coverage
+          name: Run tests
           command: |
-            pytest --cov=imbens --cov-report=xml
-      - codecov/upload:
-          file: coverage.xml
+            pytest
 
   test310:
     <<: *test-template
