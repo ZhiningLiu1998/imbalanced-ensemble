@@ -53,9 +53,16 @@ from sklearn.ensemble._base import _set_random_states
 from sklearn.ensemble._forest import BaseForest
 from sklearn.tree import BaseDecisionTree
 from sklearn.utils import check_array, check_random_state
-from sklearn.utils.validation import _check_sample_weight, validate_data
+from sklearn.utils.validation import _check_sample_weight, check_is_fitted, validate_data
 
 _super = AdaBoostClassifier
+
+
+def _samme_proba(estimator, n_classes, X):
+    """Return centered log-probability scores for SAMME.R."""
+    proba = estimator.predict_proba(X)
+    log_proba = np.log(np.maximum(proba, np.finfo(proba.dtype).eps))
+    return (n_classes - 1) * (log_proba - log_proba.mean(axis=1, keepdims=True))
 
 
 class ResampleBoostClassifier(
@@ -717,6 +724,20 @@ class ReweightBoostClassifier(
             )
         return cost_matrix
 
+    def _boost(self, iboost, X, y, sample_weight, random_state):
+        """Implement a single boost.
+
+        scikit-learn's ``AdaBoostClassifier._boost`` no longer calls
+        ``_boost_real`` and ``_boost_discrete``, so the dispatch is done here.
+        Otherwise the sample weights are updated as in plain AdaBoost and the
+        misclassification costs are ignored.
+        """
+        if self.algorithm == "SAMME.R":
+            return self._boost_real(iboost, X, y, sample_weight, random_state)
+
+        else:  # elif self.algorithm == "SAMME":
+            return self._boost_discrete(iboost, X, y, sample_weight, random_state)
+
     def _boost_real(self, iboost, X, y, sample_weight, random_state):
         """Implement a single boost using the SAMME.R real algorithm."""
         estimator = self._make_estimator(random_state=random_state)
@@ -729,7 +750,7 @@ class ReweightBoostClassifier(
         y_predict = np.array(list(map(lambda x: self._encode_map[x], y_predict)))
 
         # Instances incorrectly classified
-        incorrect = y_predict != y
+        incorrect = y_predict != self._y_encoded
 
         # Error fraction
         estimator_error = np.mean(np.average(incorrect, weights=sample_weight, axis=0))
@@ -768,7 +789,7 @@ class ReweightBoostClassifier(
         mult_in_exp_weight = self._compute_mult_in_exp_weights_array(
             y_true=self._y_encoded, y_pred=y_predict
         )
-        mult_in_exp_weight /= mult_in_exp_weight.max()
+        mult_in_exp_weight = mult_in_exp_weight / mult_in_exp_weight.max()
         mult_out_exp_weight = self._compute_mult_out_exp_weights_array(
             y_true=self._y_encoded, y_pred=y_predict
         )
@@ -940,6 +961,8 @@ class ReweightBoostClassifier(
         self.cost_matrix_ = cost_matrix
 
         self._validate_estimator()
+        if self.algorithm == "SAMME.R" and not hasattr(self.estimator_, "predict_proba"):
+            raise TypeError("SAMME.R requires a base estimator with predict_proba.")
 
         # Check random state
         random_state = check_random_state(self.random_state)
@@ -1054,7 +1077,18 @@ class ReweightBoostClassifier(
 
     @FuncGlossarySubstitution(_super.decision_function, "classes_")
     def decision_function(self, X):
-        return super().decision_function(X)
+        if self.algorithm != "SAMME.R":
+            return super().decision_function(X)
+
+        check_is_fitted(self)
+        X = self._check_X(X)
+        scores = sum(
+            _samme_proba(estimator, self.n_classes_, X)
+            for estimator in self.estimators_
+        ) / self.estimator_weights_.sum()
+        if self.n_classes_ == 2:
+            return scores[:, 1] - scores[:, 0]
+        return scores
 
     @FuncGlossarySubstitution(_super.predict_log_proba, "classes_")
     def predict_log_proba(self, X):
@@ -1066,7 +1100,21 @@ class ReweightBoostClassifier(
 
     @FuncGlossarySubstitution(_super.staged_decision_function, "classes_")
     def staged_decision_function(self, X):
-        return super().staged_decision_function(X)
+        if self.algorithm != "SAMME.R":
+            yield from super().staged_decision_function(X)
+            return
+
+        check_is_fitted(self)
+        X = self._check_X(X)
+        scores = np.zeros((X.shape[0], self.n_classes_))
+        weight_sum = 0.0
+        for estimator, weight in zip(self.estimators_, self.estimator_weights_):
+            scores += _samme_proba(estimator, self.n_classes_, X)
+            weight_sum += weight
+            if self.n_classes_ == 2:
+                yield (scores[:, 1] - scores[:, 0]) / weight_sum
+            else:
+                yield scores / weight_sum
 
     @FuncGlossarySubstitution(_super.staged_predict_proba, "classes_")
     def staged_predict_proba(self, X):
