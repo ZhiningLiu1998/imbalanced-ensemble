@@ -717,6 +717,20 @@ class ReweightBoostClassifier(
             )
         return cost_matrix
 
+    def _boost(self, iboost, X, y, sample_weight, random_state):
+        """Implement a single boost.
+
+        scikit-learn's ``AdaBoostClassifier._boost`` no longer calls
+        ``_boost_real`` and ``_boost_discrete``, so the dispatch is done here.
+        Otherwise the sample weights are updated as in plain AdaBoost and the
+        misclassification costs are ignored.
+        """
+        if self.algorithm == "SAMME.R":
+            return self._boost_real(iboost, X, y, sample_weight, random_state)
+
+        else:  # elif self.algorithm == "SAMME":
+            return self._boost_discrete(iboost, X, y, sample_weight, random_state)
+
     def _boost_real(self, iboost, X, y, sample_weight, random_state):
         """Implement a single boost using the SAMME.R real algorithm."""
         estimator = self._make_estimator(random_state=random_state)

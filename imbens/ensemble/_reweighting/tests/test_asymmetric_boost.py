@@ -208,3 +208,14 @@ def test_cost_matrix_customize(imbalanced_dataset, cost_matrix):
     else:
         with pytest.raises(ValueError, match="Expected 2D array, got scalar array"):
             asymboost.fit(X_train, y_train, cost_matrix=cost_matrix)
+
+
+def test_cost_matrix_is_used(imbalanced_dataset):
+    # the sample weights have to be updated with the misclassification costs,
+    # so two different cost matrices can not give the same ensemble
+    X, y = imbalanced_dataset
+    uniform = AsymBoostClassifier(n_estimators=10, random_state=0)
+    uniform.fit(X, y, cost_matrix="uniform")
+    inverse = AsymBoostClassifier(n_estimators=10, random_state=0)
+    inverse.fit(X, y, cost_matrix="inverse")
+    assert not np.allclose(uniform.estimator_weights_, inverse.estimator_weights_)
