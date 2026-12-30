@@ -570,7 +570,9 @@ class BaseImbalancedEnsemble(
         # Convert data (X is required to be 2d and indexable)
         X, y = validate_data(self, X, y, **self.check_x_y_args)
         if sample_weight is not None:
-            sample_weight = _check_sample_weight(sample_weight, X, dtype=np.float64)
+            sample_weight = _check_sample_weight(
+                sample_weight, X, dtype=np.float64, copy=True
+            )
             sample_weight /= sample_weight.sum()
             if np.any(sample_weight < 0):
                 raise ValueError("sample_weight cannot contain negative weights")
