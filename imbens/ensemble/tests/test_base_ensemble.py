@@ -3,8 +3,10 @@
 # Authors: Zhining Liu <zhining.liu@outlook.com>
 # License: MIT
 
+import numpy as np
 import pytest
 import sklearn
+from numpy.testing import assert_array_equal
 from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
 from sklearn.utils.fixes import parse_version
@@ -137,3 +139,15 @@ def test_evaluate_eval_metrics(ensemble):
         },
         train_verbose=True,
     )
+
+
+@pytest.mark.parametrize(
+    "ensemble",
+    all_ensembles,
+)
+def test_fit_does_not_modify_sample_weight(ensemble):
+    """Check that fit leaves the passed sample_weight unchanged."""
+    (ensemble_name, EnsembleCLass) = ensemble
+    sample_weight = np.ones(len(y_train))
+    EnsembleCLass(**init_param).fit(X_train, y_train, sample_weight=sample_weight)
+    assert_array_equal(sample_weight, np.ones(len(y_train)))
